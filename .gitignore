@@ -1,0 +1,15 @@
+bin/
+/storage/
+.DS_Store
+.env.production
+.env.development
+api
+download-image-go
+xpdisi-api
+/photos_1
+/photos_2
+*.exe
+*.exe~
+.env
+cover.html
+cover.out

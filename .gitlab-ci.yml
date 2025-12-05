@@ -1,0 +1,77 @@
+image: docker
+
+services:
+  - name: docker:dind
+
+before_script:
+  - eval $(ssh-agent -s)
+  - chmod 400 "$SSH_PRIVATE_KEY_VPS"
+  - ssh-add $SSH_PRIVATE_KEY_VPS
+  - mkdir -p ~/.ssh
+  - chmod 700 ~/.ssh
+  - cp "$KNOWN_HOST_VPS" ~/.ssh/known_hosts
+  - chmod 644 ~/.ssh/known_hosts
+
+variables:
+  IMAGE_NAME: registry.temanbangsa.com/xpdisi-api
+  VERSION: "$CI_COMMIT_SHORT_SHA"
+
+stages:
+  - test
+  - build   # build dev
+  - deploy  # deploy dev
+
+integration-testing:
+  image: herpiko/dind-25-golang-20:202403101944
+  stage: test
+  script:
+    - echo $DOCKER_HOST
+    - make pipeline_cleanup
+    - sed -i 's/localhost/172.17.0.1/g' .env.example
+    - make prep
+    - make test-native
+    - make pipeline_cleanup
+  rules: 
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"'
+
+build-prod:
+  stage: build
+  script:
+    - cp "$APP_ENV_PROD" .env.development
+    - echo "$REGISTRY_PASS" | docker login "$REGISTRY_ADDR" --username "$REGISTRY_USER" --password-stdin
+    - docker build -t "$IMAGE_NAME:$(date +'%Y%m%d')-$VERSION" .
+    - docker push "$IMAGE_NAME:$(date +'%Y%m%d')-$VERSION"
+  only:
+    - main
+
+build-dev:
+  stage: build
+  script:
+    - cp "$APP_ENV_DEV" .env.development
+    - echo "$REGISTRY_PASS" | docker login "$REGISTRY_ADDR" --username "$REGISTRY_USER" --password-stdin
+    - docker build -t "$IMAGE_NAME:dev-latest" .
+    - docker push "$IMAGE_NAME:dev-latest"
+  only:
+    - dev
+
+deploy-prod:
+  stage: deploy
+  script:
+    - echo "$REGISTRY_PASS" | docker login "$REGISTRY_ADDR" --username "$REGISTRY_USER" --password-stdin
+    - cd deployment/xpdisi-api
+    - DOCKER_HOST="ssh://$DEPLOY_USER@$DEPLOY_PROD_IP:2299" IMAGE_TAG="$(date +'%Y%m%d')-$VERSION" docker -D compose down --remove-orphans
+    - DOCKER_HOST="ssh://$DEPLOY_USER@$DEPLOY_PROD_IP:2299" IMAGE_TAG="$(date +'%Y%m%d')-$VERSION" docker compose pull
+    - DOCKER_HOST="ssh://$DEPLOY_USER@$DEPLOY_PROD_IP:2299" IMAGE_TAG="$(date +'%Y%m%d')-$VERSION" docker compose up -d
+  only:
+    - main
+
+deploy-dev:
+  stage: deploy
+  script:
+    - echo "$REGISTRY_PASS" | docker login "$REGISTRY_ADDR" --username "$REGISTRY_USER" --password-stdin
+    - cd deployment/xpdisi-api
+    - DOCKER_HOST="ssh://$DEPLOY_USER_DEV@$DEPLOY_DEV_IP:2299" IMAGE_TAG="dev-latest" docker -D compose down --remove-orphans
+    - DOCKER_HOST="ssh://$DEPLOY_USER_DEV@$DEPLOY_DEV_IP:2299" IMAGE_TAG="dev-latest" docker compose pull
+    - DOCKER_HOST="ssh://$DEPLOY_USER_DEV@$DEPLOY_DEV_IP:2299" IMAGE_TAG="dev-latest" docker compose up -d
+  only:
+    - dev

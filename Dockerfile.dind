@@ -1,0 +1,13 @@
+FROM docker:25.0.4-dind
+RUN  apk update
+RUN apk add openssh-client make
+
+COPY --from=golang:1.20-alpine /usr/local/go/ /usr/local/go/
+ENV PATH="/usr/local/go/bin:${PATH}"
+
+WORKDIR /app
+
+COPY go.mod .
+COPY go.sum .
+RUN go mod tidy
+RUN rm -rf /app/*
